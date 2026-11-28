@@ -707,6 +707,91 @@ function Market.isListable(fullType)
     return true
 end
 
+--- What the SpoiledFood option allows, by its ordinal.
+Market.SPOILED_ANY = 1
+Market.SPOILED_NO_ROTTEN = 2
+Market.SPOILED_FRESH_ONLY = 3
+
+--- Whether an item in this state may be listed.
+---
+--- Asked of the snapshot rather than of the type, because it is a question
+--- about this steak and not about steaks: the same bag can hold one that may be
+--- sold and one that may not. Anything that does not spoil passes.
+---
+--- Shared so the Sell grid and escrow apply the same rule. The grid only hides
+--- what would be refused; escrow is the check that counts.
+function Market.isStateListable(snap)
+    local rule = Market.getOption("SpoiledFood", Market.SPOILED_ANY)
+    if rule == Market.SPOILED_ANY then
+        return true
+    end
+    local Snapshot = require "PhleaMarket/item_snapshot"
+    local state = Snapshot.freshness(snap)
+    if state == nil or state == "fresh" then
+        return true
+    end
+    if rule == Market.SPOILED_NO_ROTTEN then
+        return state ~= "rotten"
+    end
+    return false
+end
+
+local FRESHNESS_TEXT = {
+    fresh = "Tooltip_food_Fresh",
+    stale = "Tooltip_food_Stale",
+    rotten = "Tooltip_food_Rotten"
+}
+
+--- "Banana (Stale)": the shape the game itself names spoiling food with, so the
+--- tile, the panel under it and the item tooltip all say the same thing.
+--- Anything that does not spoil keeps its plain name.
+function Market.nameWithState(name, state)
+    local Snapshot = require "PhleaMarket/item_snapshot"
+    local key = FRESHNESS_TEXT[Snapshot.freshness(state) or ""]
+    if not key then
+        return name
+    end
+    return tostring(name) .. " (" .. getText(key) .. ")"
+end
+
+--- The lines a buyer reads about the state of one listing: how fresh, how worn,
+--- how full. Each only when it applies, so a nail says nothing.
+---
+--- Freshness uses the game's own words and colours, the ones on the item
+--- tooltip, because a player already knows what those mean.
+function Market.stateLines(state)
+    if type(state) ~= "table" then
+        return {}
+    end
+    local Snapshot = require "PhleaMarket/item_snapshot"
+    local lines = {}
+
+    local fresh = Snapshot.freshness(state)
+    if fresh == "fresh" then
+        table.insert(lines, { text = getText("Tooltip_food_Fresh"), r = 0.45, g = 0.85, b = 0.45 })
+    elseif fresh == "stale" then
+        table.insert(lines, { text = getText("Tooltip_food_Stale"), r = 0.9, g = 0.75, b = 0.3 })
+    elseif fresh == "rotten" then
+        table.insert(lines, { text = getText("Tooltip_food_Rotten"), r = 0.9, g = 0.35, b = 0.3 })
+    end
+
+    -- Condition only when it is less than perfect. "Condition: 100%" on every
+    -- shotgun shell, which carries a condition it never uses, is noise.
+    if type(state.condition) == "number" and type(state.conditionMax) == "number" and state.conditionMax > 0 and
+        state.condition < state.conditionMax then
+        local pct = math.floor(state.condition / state.conditionMax * 100 + 0.5)
+        table.insert(lines, { text = getText("IGUI_PhleaMarket_Condition", tostring(pct) .. "%") })
+    end
+
+    -- usedDelta is how much is left: 1 full, 0 empty.
+    if type(state.usedDelta) == "number" and state.usedDelta < 1 then
+        local pct = math.floor(math.max(0, state.usedDelta) * 100 + 0.5)
+        table.insert(lines, { text = getText("IGUI_PhleaMarket_Remaining", tostring(pct) .. "%") })
+    end
+
+    return lines
+end
+
 ---------------------------------------------------------------------------
 -- Hooks into PhunMart
 --

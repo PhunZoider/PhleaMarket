@@ -30,6 +30,10 @@ local Snapshot = {}
 --- guessing from which keys happen to be present.
 Snapshot.VERSION = 1
 
+--- What the engine sets the stale and rotten ages to on anything that does not
+--- spoil: every non-food item, and food like canned goods that never goes off.
+Snapshot.NEVER_SPOILS = 1000000000
+
 ---------------------------------------------------------------------------
 -- Mod data
 ---------------------------------------------------------------------------
@@ -181,7 +185,7 @@ function Snapshot.capture(item)
         end
     end
 
-    -- How much of a drainable is left. A fraction from 0 (full) to 1 (empty),
+    -- How much of a drainable is left. A fraction from 1 (full) to 0 (empty),
     -- which is the engine's own convention and not one worth reinventing.
     local usedDelta = get(item, "getUsedDelta")
     if type(usedDelta) == "number" then
@@ -199,6 +203,20 @@ function Snapshot.capture(item)
         local hunger = get(item, "getHungChange")
         if type(hunger) == "number" then
             snap.hungChange = hunger
+        end
+
+        -- The ages it goes stale and rotten at, so a buyer can be told which it
+        -- is. Age alone cannot say: two days is old for milk and nothing for
+        -- rice. Kept for display only and never restored, since the item built
+        -- again takes the same ages from its own script.
+        --
+        -- Only when it spoils at all. Every InventoryItem answers these, and
+        -- anything that never goes off answers with NEVER_SPOILS, which is not
+        -- worth carrying on every hammer in the market.
+        local offAge, offAgeMax = get(item, "getOffAge"), get(item, "getOffAgeMax")
+        if type(offAge) == "number" and type(offAgeMax) == "number" and offAge < Snapshot.NEVER_SPOILS then
+            snap.offAge = offAge
+            snap.offAgeMax = offAgeMax
         end
     end
 
@@ -287,6 +305,21 @@ function Snapshot.restore(snap)
         return nil
     end
 
+    Snapshot.apply(item, snap)
+    return item
+end
+
+--- Put a snapshot's state onto an item that already exists.
+---
+--- The half of restore that does not build anything, so the same rules serve a
+--- tooltip as well as a delivery: a tooltip drawn from a fresh instance of the
+--- type says "Fresh" over a rotten steak and "100%" over a ruined axe. Works on
+--- a partial snapshot, since every property is applied only if present.
+function Snapshot.apply(item, snap)
+    if not item or type(snap) ~= "table" then
+        return item
+    end
+
     -- Condition, rescaled if the maximum has moved since capture. An axe listed
     -- at half worn comes back half worn, whatever the numbers happen to be now.
     if type(snap.condition) == "number" then
@@ -359,6 +392,75 @@ function Snapshot.restore(snap)
     end
 
     return item
+end
+
+---------------------------------------------------------------------------
+-- Freshness
+---------------------------------------------------------------------------
+
+--- The stale and rotten ages a script gives its items, for a snapshot taken
+--- before those were captured. The same numbers the engine copies onto a new
+--- Food, so the answer is the one the item had unless something changed it.
+local function scriptOffAges(fullType)
+    local manager = type(getScriptManager) == "function" and getScriptManager()
+    if not manager or type(manager.getItem) ~= "function" or type(fullType) ~= "string" then
+        return nil
+    end
+    local ok, script = pcall(manager.getItem, manager, fullType)
+    if not ok or not script then
+        return nil
+    end
+    local offAge, offAgeMax = get(script, "getDaysFresh"), get(script, "getDaysTotallyRotten")
+    if type(offAge) ~= "number" then
+        return nil
+    end
+    return offAge, offAgeMax
+end
+
+--- "fresh", "stale" or "rotten", or nil for anything that does not spoil.
+---
+--- The engine's own rule: fresh while younger than the stale age, rotten from
+--- the rotten age on, stale between. Listed food does not age, so this is as
+--- true on the day it sells as on the day it was listed.
+---
+--- Takes any table with `age`, and `offAge`/`offAgeMax` when it has them, so it
+--- answers for a whole snapshot or for the trimmed state a browse reply sends.
+function Snapshot.freshness(snap)
+    if type(snap) ~= "table" or type(snap.age) ~= "number" then
+        return nil
+    end
+    local offAge, offAgeMax = snap.offAge, snap.offAgeMax
+    if type(offAge) ~= "number" then
+        offAge, offAgeMax = scriptOffAges(snap.fullType)
+    end
+    if type(offAge) ~= "number" or offAge >= Snapshot.NEVER_SPOILS then
+        return nil
+    end
+    if snap.age < offAge then
+        return "fresh"
+    end
+    if type(offAgeMax) == "number" and snap.age >= offAgeMax then
+        return "rotten"
+    end
+    return "stale"
+end
+
+--- The part of a snapshot a buyer should see, small enough to send with every
+--- row of a browse reply. Mod data and names stay on the server.
+function Snapshot.state(snap)
+    if type(snap) ~= "table" then
+        return nil
+    end
+    return {
+        fullType = snap.fullType,
+        condition = snap.condition,
+        conditionMax = snap.conditionMax,
+        usedDelta = snap.usedDelta,
+        age = snap.age,
+        hungChange = snap.hungChange,
+        offAge = snap.offAge,
+        offAgeMax = snap.offAgeMax
+    }
 end
 
 ---------------------------------------------------------------------------

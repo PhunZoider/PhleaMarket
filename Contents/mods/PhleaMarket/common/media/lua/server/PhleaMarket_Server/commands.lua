@@ -114,7 +114,7 @@ Commands[C.list] = function(playerObj, args)
         return fail(playerObj, "NotHeld")
     end
 
-    local snapshot, taken = Store.escrow(playerObj, fullType, qty)
+    local snapshot, taken, takenName = Store.escrow(playerObj, fullType, qty)
     if not snapshot then
         return fail(playerObj, taken or "NotHeld")
     end
@@ -131,7 +131,7 @@ Commands[C.list] = function(playerObj, args)
         sellerChar = charNameOf(playerObj),
         snapshot = snapshot,
         fullType = fullType,
-        itemName = held:getName(),
+        itemName = takenName or held:getName(),
         qty = qty,
         unitPrice = {
             -- Decided here and not taken from the client. What the server calls
@@ -438,6 +438,11 @@ Commands[C.relist] = function(playerObj, args)
     if not entry then
         return fail(playerObj, "NotFound")
     end
+    -- Asked again, because the rule may have changed since this was listed.
+    -- It stays in the returns queue to be collected either way.
+    if not Market.isStateListable(entry.snapshot) then
+        return fail(playerObj, "Spoiled")
+    end
 
     local hours = Store.duration(args.duration)
     local price = math.floor(tonumber(args.unitPrice) or (entry.unitPrice and entry.unitPrice.amount) or 0)
@@ -532,8 +537,7 @@ Commands[C.browse] = function(playerObj, args)
             unit = listing.unitPrice.amount,
             pool = listing.unitPrice.pool,
             expiresAt = listing.expiresAt,
-            condition = listing.snapshot and listing.snapshot.condition,
-            conditionMax = listing.snapshot and listing.snapshot.conditionMax
+            state = Snapshot.state(listing.snapshot)
         })
     end
 
@@ -560,10 +564,9 @@ Commands[C.group] = function(playerObj, args)
             unit = listing.unitPrice.amount,
             pool = listing.unitPrice.pool,
             expiresAt = listing.expiresAt,
-            -- The buyer needs to see this: with condition preserved, it is the
-            -- only thing distinguishing two listings of the same item.
-            condition = listing.snapshot and listing.snapshot.condition,
-            conditionMax = listing.snapshot and listing.snapshot.conditionMax
+            -- The buyer needs to see this: with condition and age preserved, it
+            -- is the only thing distinguishing two listings of the same item.
+            state = Snapshot.state(listing.snapshot)
         })
     end
     -- The name travels with it: the heading needs one before any tile has been

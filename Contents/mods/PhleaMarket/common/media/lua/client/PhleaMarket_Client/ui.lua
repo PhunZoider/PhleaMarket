@@ -38,6 +38,7 @@ local FAILURES = {
     NotListable = "IGUI_PhleaMarket_Err_NotListable",
     NotStackable = "IGUI_PhleaMarket_Err_NotStackable",
     NotHeld = "IGUI_PhleaMarket_Err_NotHeld",
+    Spoiled = "IGUI_PhleaMarket_Err_Spoiled",
     NotEnough = "IGUI_PhleaMarket_Err_NotEnough",
     TooManyListings = "IGUI_PhleaMarket_Err_TooManyListings",
     PriceTooLow = "IGUI_PhleaMarket_Err_PriceTooLow",

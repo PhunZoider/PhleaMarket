@@ -109,6 +109,28 @@ local function asUnpricedOffer(id, fullType, qty)
     }
 end
 
+-- Declared here, defined with the Buy helpers below.
+local displayNameOf
+
+--- Carry the state of one particular item on its tile.
+---
+--- The grid draws its hover tooltip from a fresh instance of the type, which
+--- says "Fresh" over a rotten steak and shows a ruined axe as new. tipKey tells
+--- the grid this tile is not the same item as every other tile of its type, and
+--- tipApply puts the listed state onto the instance it built.
+local function withState(offer, state)
+    if offer and type(state) == "table" then
+        -- And named with it, so the panel under the grid says "Banana
+        -- (Rotten)" as the tooltip does, rather than the type's bare name.
+        offer.displayName = Market.nameWithState(displayNameOf(offer.item), state)
+        offer.tipKey = "phlea:" .. tostring(offer.id)
+        offer.tipApply = function(item)
+            Snapshot.apply(item, state)
+        end
+    end
+    return offer
+end
+
 --- What a pool is called, for the one case where a tile has to stand for money
 --- and there is no currency item to name it after. The raw pool key is the last
 --- resort and is at least true.
@@ -163,7 +185,7 @@ end
 --- made before that field existed, and the heading then read "Base.ShotgunShells"
 --- while the tile beside it said "12g Round". The script is the same answer the
 --- grid uses, so the two cannot disagree.
-local function displayNameOf(fullType)
+function displayNameOf(fullType)
     local manager = getScriptManager()
     local script = manager and manager:getItem(fullType)
     local name = script and script:getDisplayName()
@@ -388,7 +410,7 @@ Core.registerShopMode({
             -- The listings under one type, as the server ordered them: cheapest
             -- first, then oldest first.
             for _, row in ipairs((Client.data.group and Client.data.group.rows) or {}) do
-                offers[row.id] = asOffer(row.id, fullType, row.unit, row.pool, row.qty)
+                offers[row.id] = withState(asOffer(row.id, fullType, row.unit, row.pool, row.qty), row.state)
             end
             return gridOf(ui, offers)
         end
@@ -400,7 +422,7 @@ Core.registerShopMode({
         if isSellerSearch(ui) then
             for _, row in ipairs(browse.listings or {}) do
                 if matches(ui, row) then
-                    offers[row.id] = asOffer(row.id, row.fullType, row.unit, row.pool, row.qty)
+                    offers[row.id] = withState(asOffer(row.id, row.fullType, row.unit, row.pool, row.qty), row.state)
                 end
             end
             return gridOf(ui, offers)
@@ -466,9 +488,16 @@ Core.registerShopMode({
             if not row then
                 return nil
             end
-            return {{
+            -- Then what state it is in, which is the other thing that sets one
+            -- listing of a type apart from the next: fresh or rotten, worn or
+            -- new, full or nearly empty.
+            local lines = {{
                 text = getText("IGUI_PhleaMarket_SoldBy", row.sellerChar or row.seller or "?")
             }}
+            for _, line in ipairs(Market.stateLines(row.state)) do
+                table.insert(lines, line)
+            end
+            return lines
         end
 
         local fullType = tostring(ui.selectedId or ""):match("^type:(.+)$")
@@ -595,7 +624,19 @@ local function listableInventory(player)
                     itemName = item:getName()
                 }
             end
-            table.insert(byType[fullType], item)
+            -- Captured here, once per item, so the rule and the stacking below
+            -- share one snapshot. What the market would refuse is left out, so
+            -- the grid offers only what escrow will actually take.
+            local snap = Snapshot.capture(item)
+            if snap and Market.isStateListable(snap) then
+                table.insert(byType[fullType], snap)
+                -- Named after the first one the market will take, which is
+                -- the one escrow lists. The first in the bag may be a rotten
+                -- one that is about to be left behind.
+                if #byType[fullType] == 1 then
+                    rows[fullType].itemName = item:getName()
+                end
+            end
         end
     end
 
@@ -605,14 +646,30 @@ local function listableInventory(player)
     -- item in it would have produced that same snapshot. Ninety-eight fresh
     -- shells and two that differ is a stack of ninety-eight, and the server
     -- picks the same ones by the same rule when it takes them.
-    for fullType, list in pairs(byType) do
-        local alike = Snapshot.countAlike(list)
-        rows[fullType].count = alike
-        rows[fullType].held = #list
-        rows[fullType].stackable = alike > 1
+    --
+    -- Compared against the first, which is the one escrow will pick by the same
+    -- rule, so its state is what the seller is shown they are listing.
+    local kept = {}
+    for _, fullType in ipairs(order) do
+        local list = byType[fullType]
+        if #list > 0 then
+            local alike = 0
+            for _, snap in ipairs(list) do
+                if Snapshot.equal(list[1], snap) then
+                    alike = alike + 1
+                end
+            end
+            rows[fullType].count = alike
+            rows[fullType].held = #list
+            rows[fullType].stackable = alike > 1
+            rows[fullType].state = Snapshot.state(list[1])
+            table.insert(kept, fullType)
+        else
+            rows[fullType] = nil
+        end
     end
 
-    return rows, order
+    return rows, kept
 end
 
 --- The same, but not repeated for every redraw.
@@ -660,9 +717,19 @@ Core.registerShopMode({
         for fullType, row in pairs(rows) do
             -- The seller has not said what they want for it yet, and showing a
             -- made-up figure would be showing them a number they did not choose.
-            offers[fullType] = asUnpricedOffer(fullType, fullType, row.count)
+            offers[fullType] = withState(asUnpricedOffer(fullType, fullType, row.count), row.state)
         end
         return gridOf(ui, offers)
+    end,
+
+    --- The state of the one that will be listed, so a seller with a fresh and
+    --- a stale loaf knows which the market is about to take.
+    detailLines = function(ui, offer)
+        local row = ui._phleaSell and ui._phleaSell[ui.selectedId]
+        if not row then
+            return nil
+        end
+        return Market.stateLines(row.state)
     end,
 
     actionLabel = function()
@@ -702,8 +769,9 @@ Core.registerShopMode({
         end
         local offers = {}
         for _, listing in ipairs(mine.listings) do
-            offers[listing.id] = asOffer(listing.id, listing.fullType, listing.unitPrice and
-                listing.unitPrice.amount, listing.unitPrice and listing.unitPrice.pool, listing.qty)
+            offers[listing.id] = withState(asOffer(listing.id, listing.fullType, listing.unitPrice and
+                listing.unitPrice.amount, listing.unitPrice and listing.unitPrice.pool, listing.qty),
+                listing.state or Snapshot.state(listing.snapshot))
         end
         return gridOf(ui, offers)
     end,

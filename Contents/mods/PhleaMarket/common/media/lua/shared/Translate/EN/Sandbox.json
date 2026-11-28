@@ -58,6 +58,12 @@
   "Sandbox_PhleaMarket_MaxStackQty": "Largest stack per listing",
   "Sandbox_PhleaMarket_MaxStackQty_tooltip": "Ceiling on how many of one item a single listing may hold. Only items where every one is interchangeable can be listed as a stack.",
 
+  "Sandbox_PhleaMarket_SpoiledFood": "Spoiled food",
+  "Sandbox_PhleaMarket_SpoiledFood_tooltip": "Which food players may list. Buyers always see whether a listing is fresh, stale or rotten. Listed food stops ageing, so it is sold in the state it was listed in.",
+  "Sandbox_PhleaMarket_SpoiledFood_option1": "Any, including rotten",
+  "Sandbox_PhleaMarket_SpoiledFood_option2": "No rotten food",
+  "Sandbox_PhleaMarket_SpoiledFood_option3": "Fresh food only",
+
   "Sandbox_PhleaMarket_MinPrice": "Minimum unit price",
   "Sandbox_PhleaMarket_MinPrice_tooltip": "The least a seller may ask per item, in cents, so 500 is five dollars. Sellers type and read dollars; this is the stored figure. Raised onto the price step if it does not already sit on one.",
 

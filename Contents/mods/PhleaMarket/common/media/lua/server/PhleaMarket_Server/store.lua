@@ -328,25 +328,33 @@ function Store.escrow(playerObj, fullType, qty)
         return item ~= nil and item.getFullType and item:getFullType() == fullType
     end, ArrayList.new())
 
-    local candidates = {}
+    -- Only the ones the market will take, each captured once. A bag holding a
+    -- rotten steak and a fresh one lists the fresh one on a server that refuses
+    -- rotten food, rather than refusing because the rotten one came first.
+    local candidates, snaps = {}, {}
+    local refused = false
     for i = 0, held:size() - 1 do
-        table.insert(candidates, held:get(i))
+        local item = held:get(i)
+        local snap = Snapshot.capture(item)
+        if snap and Market.isStateListable(snap) then
+            table.insert(candidates, item)
+            table.insert(snaps, snap)
+        elseif snap then
+            refused = true
+        end
     end
     if #candidates == 0 then
-        return nil, "NotHeld"
+        return nil, refused and "Spoiled" or "NotHeld"
     end
 
-    local snapshot = Snapshot.capture(candidates[1])
-    if not snapshot then
-        return nil, "NotListable"
-    end
+    local snapshot = snaps[1]
 
     -- Only the ones that match the snapshot the listing will hold. A stack is
     -- faithful exactly when every item in it would have produced that same
     -- snapshot, so a half-used lighter cannot ride along with four full ones.
     local alike = {}
-    for _, item in ipairs(candidates) do
-        if Snapshot.equal(snapshot, Snapshot.capture(item)) then
+    for i, item in ipairs(candidates) do
+        if Snapshot.equal(snapshot, snaps[i]) then
             table.insert(alike, item)
             if #alike >= qty then
                 break
@@ -359,6 +367,11 @@ function Store.escrow(playerObj, fullType, qty)
     if #alike < qty then
         return nil, "NotEnough"
     end
+
+    -- The name of what is actually going, which carries its state: "Banana
+    -- (Stale)". Taken before removal, from the item escrow chose, not from
+    -- whichever banana happened to be first in the bag.
+    local name = alike[1] and alike[1]:getName()
 
     local taken = 0
     for _, item in ipairs(alike) do
@@ -375,7 +388,7 @@ function Store.escrow(playerObj, fullType, qty)
     -- you get a listing for ten of something when six were taken, and a
     -- cancelled listing hands back what it says it holds. The number that can
     -- be trusted is the one counted while removing them.
-    return snapshot, taken
+    return snapshot, taken, name
 end
 
 ---------------------------------------------------------------------------

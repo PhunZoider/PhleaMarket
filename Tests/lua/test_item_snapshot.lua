@@ -63,6 +63,8 @@ local function makeItem(spec)
         usedDelta = spec.usedDelta,
         age = spec.age,
         hungChange = spec.hungChange,
+        offAge = spec.offAge,
+        offAgeMax = spec.offAgeMax,
         name = spec.name,
         customName = spec.customName,
         favorite = spec.favorite,
@@ -116,6 +118,14 @@ local function makeItem(spec)
         end
         function item:setHungChange(v)
             state.hungChange = v
+        end
+    end
+    if spec.offAge ~= nil then
+        function item:getOffAge()
+            return state.offAge
+        end
+        function item:getOffAgeMax()
+            return state.offAgeMax
         end
     end
 
@@ -591,6 +601,67 @@ do
     -- will carry the snapshot of.
     local oddFirst = {nails({modData = {odd = true}}), nails(), nails()}
     ok("and the first is the one that sets the standard", Snapshot.countAlike(oddFirst) == 1)
+end
+
+---------------------------------------------------------------------------
+
+print("-- fresh, stale or rotten --")
+do
+    local function steak(age)
+        return makeItem({ fullType = "Base.Steak", age = age, hungChange = -20, offAge = 2, offAgeMax = 4 })
+    end
+
+    local fresh = Snapshot.capture(steak(1))
+    ok("the stale and rotten ages are kept", fresh.offAge == 2 and fresh.offAgeMax == 4)
+    ok("younger than the stale age is fresh", Snapshot.freshness(fresh) == "fresh")
+    ok("between the two is stale", Snapshot.freshness(Snapshot.capture(steak(3))) == "stale")
+    ok("at the rotten age is rotten", Snapshot.freshness(Snapshot.capture(steak(4))) == "rotten")
+    ok("and past it", Snapshot.freshness(Snapshot.capture(steak(40))) == "rotten")
+
+    -- Every InventoryItem answers getOffAge, with NEVER_SPOILS on anything that
+    -- does not go off. Storing that on every hammer would be noise.
+    local tin = Snapshot.capture(makeItem({ fullType = "Base.Steak", age = 300, hungChange = -20,
+        offAge = Snapshot.NEVER_SPOILS, offAgeMax = Snapshot.NEVER_SPOILS }))
+    ok("something that never spoils carries no stale age", tin.offAge == nil)
+    ok("and has no freshness to speak of", Snapshot.freshness(tin) == nil)
+    ok("nor does a nail", Snapshot.freshness(Snapshot.capture(makeItem({ fullType = "Base.Nails" }))) == nil)
+
+    -- A different stale age makes a different item, so a fresh and a rotten
+    -- steak never travel as one stack.
+    ok("fresh and rotten do not stack", not Snapshot.equal(fresh, Snapshot.capture(steak(40))))
+
+    -- Listings made before the ages were captured ask the script instead.
+    local saved = _G.getScriptManager
+    _G.getScriptManager = function()
+        return {
+            getItem = function(_, fullType)
+                return {
+                    getDaysFresh = function() return 2 end,
+                    getDaysTotallyRotten = function() return 4 end
+                }
+            end
+        }
+    end
+    ok("an old snapshot falls back to the script", Snapshot.freshness({ fullType = "Base.Steak", age = 5 }) == "rotten")
+    _G.getScriptManager = saved
+
+    -- The trimmed state a browse reply sends answers the same question.
+    local state = Snapshot.state(Snapshot.capture(steak(3)))
+    ok("the browse state keeps what freshness needs", Snapshot.freshness(state) == "stale")
+    ok("and leaves mod data behind", state.modData == nil)
+end
+
+print("-- applying state to an item that already exists --")
+do
+    -- What the tooltip does: a fresh instance, then the listing laid over it.
+    local item = instanceItem("Base.Axe")
+    Snapshot.apply(item, { condition = 3, conditionMax = 10 })
+    ok("condition lands on an existing item", item:getCondition() == 3)
+
+    local steak = instanceItem("Base.Steak")
+    Snapshot.apply(steak, { age = 7 })
+    ok("and so does age", steak:getAge() == 7)
+    ok("a nil state is harmless", Snapshot.apply(item, nil) == item)
 end
 
 ---------------------------------------------------------------------------

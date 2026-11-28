@@ -593,6 +593,58 @@ do
     -- be verified and escrow is the thing on the other side of this.
     ok("no script manager means nothing is listable", Market.isListable("Base.Axe") == false)
 end
+
+print("-- which food the market will take --")
+do
+    local fresh = { fullType = "Base.Steak", age = 1, offAge = 2, offAgeMax = 4 }
+    local stale = { fullType = "Base.Steak", age = 3, offAge = 2, offAgeMax = 4 }
+    local rotten = { fullType = "Base.Steak", age = 9, offAge = 2, offAgeMax = 4 }
+    local nail = { fullType = "Base.Nails" }
+
+    options({})
+    ok("by default anything goes", Market.isStateListable(rotten))
+
+    options({ SpoiledFood = Market.SPOILED_NO_ROTTEN })
+    ok("no rotten: rotten is refused", not Market.isStateListable(rotten))
+    ok("no rotten: stale is fine", Market.isStateListable(stale))
+    ok("no rotten: fresh is fine", Market.isStateListable(fresh))
+
+    options({ SpoiledFood = Market.SPOILED_FRESH_ONLY })
+    ok("fresh only: stale is refused", not Market.isStateListable(stale))
+    ok("fresh only: rotten is refused", not Market.isStateListable(rotten))
+    ok("fresh only: fresh is fine", Market.isStateListable(fresh))
+    ok("something that does not spoil always passes", Market.isStateListable(nail))
+    options({})
+end
+
+print("-- what a buyer is told about one listing --")
+do
+    local function texts(state)
+        local out = {}
+        for _, line in ipairs(Market.stateLines(state)) do
+            table.insert(out, line.text)
+        end
+        return table.concat(out, "|")
+    end
+    ok("rotten food says so", texts({ age = 9, offAge = 2, offAgeMax = 4 }) == "Tooltip_food_Rotten")
+    ok("fresh food says so", texts({ age = 1, offAge = 2, offAgeMax = 4 }) == "Tooltip_food_Fresh")
+    ok("a nail says nothing", texts({ fullType = "Base.Nails" }) == "")
+    ok("a perfect axe says nothing", texts({ condition = 10, conditionMax = 10 }) == "")
+    ok("a worn one says how worn", texts({ condition = 3, conditionMax = 10 }) == "IGUI_PhleaMarket_Condition")
+    ok("a half-used drainable says how much is left", texts({ usedDelta = 0.5 }) == "IGUI_PhleaMarket_Remaining")
+    ok("no state at all is no lines", #Market.stateLines(nil) == 0)
+end
+
+print("-- a listing named with its state --")
+do
+    ok("rotten food is named so", Market.nameWithState("Banana", { age = 9, offAge = 2, offAgeMax = 4 }) ==
+        "Banana (Tooltip_food_Rotten)")
+    ok("stale food too", Market.nameWithState("Banana", { age = 3, offAge = 2, offAgeMax = 4 }) ==
+        "Banana (Tooltip_food_Stale)")
+    ok("a nail keeps its plain name", Market.nameWithState("Nails", { fullType = "Base.Nails" }) == "Nails")
+    ok("no state keeps the plain name", Market.nameWithState("Nails", nil) == "Nails")
+end
+
 print("")
 print("passed: " .. passed .. "  failed: " .. failed)
 os.exit(failed == 0 and 0 or 1)
